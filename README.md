@@ -62,23 +62,21 @@
 - 内置回环第一次打开时要在系统弹窗里允许 VPN 配置；重新签名 IPA 时必须带上后面说的 entitlements。
 - 安装时如果手机上正在运行内置回环 VPN，请先关掉再装新版本 App。
 
-## iOS 16.4 分支
+## iOS 16.4 分支（只能编译运行，不能装应用）
 
-`ios16.4` 分支把最低系统要求从 iOS 17 降到 **iOS 16.4**，功能与 `main` 一致，只是把 iOS 17 才有的系统 API 换成了 16.4 可用的写法：
+`ios16.4` 分支把最低系统要求从 iOS 17 降到 **iOS 16.4**，把 iOS 17 专属 API 换成了 16.4 可用的写法（`hapticFeedback(_:trigger:)`、`EmptyStateView`、`.easeInOut(duration:)`、单参数 `.onChange(of:)`、`.navigationBarTrailing`），并补齐了多语言文案。
 
-- `project.yml` 的 `deploymentTarget` 与 `IPHONEOS_DEPLOYMENT_TARGET` 改为 `16.4`（三个 target 一起降）。
-- `.sensoryFeedback(_:trigger:)`（iOS 17）改为 UIKit 反馈生成器，封装在 `FPSync/Compatibility.swift` 的 `hapticFeedback(_:trigger:)`。
-- `ContentUnavailableView`（iOS 17）改为等价的 `EmptyStateView`。
-- `.smooth(duration:)` 动画（iOS 17）改为 `.easeInOut(duration:)`。
-- `.onChange(of:)` 的两参数闭包（iOS 17）改为单参数形式；`.topBarTrailing`（iOS 17）改为 `.navigationBarTrailing`。
-- 「设置 → 关于」里的系统要求文案改为 iOS 16.4。
-- 新增「设置 → 诊断 → 隧道诊断」：分别测回环对照端口、lockdown、远程配对端口、本机 127.0.0.1 与 Bonjour 广播，直接给出结论，结果可一键复制。
+**但这不代表 iOS 16.4 能安装应用。** 安装流程全程依赖设备端的 RPPairing/RSD 服务（`_remotepairing._tcp`），该服务在 iOS 17.3 及更早版本上并不存在：
 
-用法上的差别只有一处：
+- 对 `127.0.0.1` 上的该端口做 TCP 连接会成功，但一旦发出 RPPairing 报文就立刻被 `RST`（`code=54 ConnectionReset`）；
+- 走回环地址也一样，只能看到 TCP 超时。
 
-- **无线自助配对仍然只支持 iOS 27**，这是系统机制决定的，不是 API 取舍。iOS 16.4 上请在电脑上生成远程配对文件，再用「设置 → 配对 → 导入配对文件」。
-- 灵动岛 / 锁屏 PIN 走 Live Activity，iOS 16.1 起就支持，16.4 上正常显示。
-- 内置回环、3u 授权、加密 IPA 安装与签名要求跟 `main` 完全一致；CI 仍产出未签名 IPA。
+同类工具（StikDebug，同样基于 `idevice` 栈 + LocalDevVPN 回环）的兼容表把 iOS ≤17.3 标为 “Not supported — Uses Different Connection Protocols”。
+
+因此：
+
+- iOS 17.4 及以上：安装流程可用；
+- iOS 16.4–17.3：App 可以打开、管理配对文件、看诊断，但开始安装会直接提示需要 iOS 17.4，不再做无意义的超时重试。
 
 ## 签名注意
 

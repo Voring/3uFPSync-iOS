@@ -27,9 +27,9 @@ enum RemotePairingPortResolver {
         let candidates: [Endpoint]
     }
 
-    /// The App cannot reach `lockdownd` on 127.0.0.1 (the sandbox denies that
-    /// port), but the RemotePairing listener answers there, so talking to it
-    /// straight on loopback skips the whole loopback-VPN path.
+    /// `lockdownd` (62078) is unreachable on 127.0.0.1 because the sandbox denies
+    /// that port; the RemotePairing port accepts a TCP connect there but resets
+    /// as soon as RPPairing is spoken, so localhost is not a usable path.
     static let localHost = "127.0.0.1"
 
     static func resolve(preferred: UInt16, host: String, timeout: TimeInterval = 3) -> Resolution {
@@ -50,17 +50,7 @@ enum RemotePairingPortResolver {
             candidates.append(Endpoint(host: host, port: discovered, source: "bonjour"))
         }
 
-        // 3. Straight to this device. Works even when the loopback VPN does not
-        //    route 10.7.0.1 into its tunnel at all.
-        for port in [discovered, preferred].compactMap({ $0 })
-        where !candidates.contains(where: { $0.host == localHost && $0.port == port }) {
-            if tcpReachable(host: localHost, port: port, timeout: 0.5) {
-                candidates.append(Endpoint(host: localHost, port: port, source: "local"))
-                break
-            }
-        }
-
-        // 4. Always leave one last-ditch attempt through the peer address, even
+        // 3. Always leave one last-ditch attempt through the peer address, even
         //    when no probe succeeded: the probe can be wrong, the dial cannot.
         let fallbackPort = discovered ?? preferred
         if !candidates.contains(where: { $0.host == host && $0.port == fallbackPort }) {

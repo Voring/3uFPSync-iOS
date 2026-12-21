@@ -52,6 +52,15 @@ extension InstallEngine {
             guard isValidIPv4(configuration.peerIP) else {
                 throw InstallFailure(message: String(format: L("对端地址不是 IPv4：%@"), String(configuration.peerIP)))
             }
+            // The whole flow dials the device's RPPairing/RSD service. iOS 17.3 and
+            // earlier do not expose it (a TCP connect to the port is answered with
+            // RST as soon as RPPairing is spoken), so fail fast instead of burning
+            // minutes on timeouts.
+            guard ProcessInfo.processInfo.isOperatingSystemAtLeast(
+                OperatingSystemVersion(majorVersion: 17, minorVersion: 4, patchVersion: 0)
+            ) else {
+                throw InstallFailure(message: L("设备安装需要 iOS 17.4 及以上：本流程依赖设备端的 RPPairing/RSD 服务，iOS 17.3 及更早版本没有提供该协议。"))
+            }
             guard configuration.pairingKind == .rppairing else {
                 throw InstallFailure(message: L("安装需要远程配对（或 iOS 27 无线配对）记录；传统 lockdown 配对不支持完整授权流程"))
             }
