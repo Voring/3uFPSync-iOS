@@ -824,7 +824,7 @@ final class InstallViewModel: ObservableObject {
             header.append(String(format: L("隧道: 对端 %@，lockdown 端口 %@，远程配对端口 %@"), String(rawIP.isEmpty ? "10.7.0.1" : rawIP), String(lockdown.isEmpty ? "62078" : lockdown), String(remote.isEmpty ? "49152" : remote)))
         }
         header.append(String(format: L("内置回环: %@"), String(loopback.isAvailable ? loopback.statusTitle : L("不可用")))
-            + String(format: L("（lockdown 探测：%@）"), String(loopback.tunnelReachable ? L("可达") : L("不可达")))
+            + String(format: L("（远程配对探测：%@）"), String(loopback.tunnelReachable ? L("可达") : L("不可达")))
             + " [" + loopback.probeOutcome.detail + "]")
         header.append(String(format: L("Wi-Fi: %@"), String(RemotePairingPortResolver.hasWiFiInterface() ? L("已连接") : L("未连接"))))
         header.append(String(format: L("导出时间: %@"), String(DateFormatter.localizedString(from: Date(), dateStyle: .medium, timeStyle: .medium))))

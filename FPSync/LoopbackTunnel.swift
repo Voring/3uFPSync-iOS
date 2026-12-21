@@ -77,7 +77,7 @@ final class LoopbackTunnel: ObservableObject {
         case .intercepted:
             return L("检测到 10.7.0.1 被代理 App 接管：TCP 能连上，但 lockdown 没有回应。安装前请先关闭代理，或让代理把 10.7.0.0/8 设为直连。")
         case .loopbackOnly:
-            return L("回环本身是通的，但 62078 和 49152 都没有监听：通常是没开开发者模式，或该系统版本的远程配对服务没有对本机开放。到「设置 → 隧道诊断」看细节。")
+            return L("回环本身是通的，但远程配对端口没有监听：通常是没开开发者模式，或该系统版本没有把该服务对本机开放。到「设置 → 隧道诊断」看细节。")
         case .reachable, .unreachable:
             return nil
         }
@@ -139,25 +139,26 @@ final class LoopbackTunnel: ObservableObject {
         monitorTimer = timer
     }
 
-    /// Probes the peer's lockdown port (default 10.7.0.1:62078) with a real
-    /// `QueryType` handshake.
+    /// Probes the peer's RemotePairing port (the install flow's entry point) and
+    /// validates the loopback with a control port that must answer RST.
     ///
-    /// The lockdown port is used on purpose: it is always listening and is what
-    /// the install flow itself talks to, unlike the RemotePairing listener on
-    /// 49152 which only exists while remote pairing is active. A proxy VPN that
-    /// grabs every packet makes TCP connect succeed without ever reaching this
-    /// device, so the reply — not the connect — decides the state.
+    /// A bare TCP connect alone cannot be trusted: proxy VPNs accept the SYN in
+    /// their tun, so the control port is what tells a proxy apart from a real
+    /// loopback. The advertised port is preferred over the configured one,
+    /// because iOS hands RemotePairing a random port after a reboot.
     func probeTunnel() {
         let defaults = UserDefaults.standard
         let rawIP = (defaults.string(forKey: "peerIP") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let host = rawIP.isEmpty ? TunnelConstants.defaultPeerIP.replacingOccurrences(of: "/32", with: "") : rawIP
-        let rawPort = (defaults.string(forKey: "lockdownPort") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let port = UInt16(rawPort) ?? 62078
+        let rawPort = (defaults.string(forKey: "remotePairingPort") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let configured = UInt16(rawPort) ?? 49152
+        let resolved = UInt16(defaults.integer(forKey: "effectiveRemotePairingPort"))
+        let port = resolved > 0 ? resolved : configured
         probeGeneration += 1
         let generation = probeGeneration
         isProbing = true
         Task.detached(priority: .utility) { [weak self] in
-            let outcome = Self.evaluate(host: host, port: port)
+            let outcome = Self.evaluate(host: host, rsdPort: port)
             await MainActor.run { [weak self] in
                 guard let self, self.probeGeneration == generation else { return }
                 self.isProbing = false
@@ -166,16 +167,26 @@ final class LoopbackTunnel: ObservableObject {
         }
     }
 
-    /// Runs the lockdown handshake, and when it fails, checks the control port
-    /// to tell "the packet never left the device" apart from "reflection works
-    /// but no service is listening here".
-    nonisolated private static func evaluate(host: String, port: UInt16) -> LockdownProbe.Outcome {
-        let outcome = LockdownProbe.probe(host: host, port: port, timeout: 0.8)
-        guard outcome.state == .unreachable else { return outcome }
+    /// Probes the RemotePairing port — the one the install flow actually dials —
+    /// plus a port nobody listens on, which answers RST through a working
+    /// reflection and therefore separates "packet never came back" from
+    /// "reflection fine, service missing".
+    nonisolated private static func evaluate(host: String, rsdPort: UInt16) -> LockdownProbe.Outcome {
         let control = TCPProbe.connect(host: host, port: TunnelDiagnostics.controlPort, timeout: 0.5)
-        guard control == .refused else { return outcome }
-        return LockdownProbe.Outcome(state: .loopbackOnly,
-                                     detail: outcome.detail + " | control port RST")
+        if control == .connected {
+            return LockdownProbe.Outcome(state: .intercepted,
+                                         detail: "control port accepted but silent")
+        }
+        let rsd = TCPProbe.connect(host: host, port: rsdPort, timeout: 0.8)
+        if rsd == .connected {
+            return LockdownProbe.Outcome(state: .reachable, detail: "RSD \(host):\(rsdPort) connected")
+        }
+        if control == .refused {
+            return LockdownProbe.Outcome(state: .loopbackOnly,
+                                         detail: "RSD \(rsd.text); control port RST")
+        }
+        return LockdownProbe.Outcome(state: .unreachable,
+                                     detail: "RSD \(rsd.text); control \(control.text)")
     }
 
     private var extensionBundleURL: URL? {

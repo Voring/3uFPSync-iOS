@@ -21,9 +21,12 @@ enum RemotePairingPortResolver {
         if tcpReachable(host: host, port: preferred, timeout: 0.8) {
             return Resolution(port: preferred, source: "configured", hasWiFi: wifi, reachable: true)
         }
-        if let discovered = discoverOwnPort(timeout: timeout),
-           tcpReachable(host: host, port: discovered, timeout: 0.8) {
-            return Resolution(port: discovered, source: "bonjour", hasWiFi: wifi, reachable: true)
+        if let discovered = discoverOwnPort(timeout: timeout) {
+            // The advertisement is authoritative: iOS picks a random port for the
+            // RemotePairing listener. The TCP check is only a hint, because the
+            // loopback path may be what is broken, not the port.
+            let reachable = tcpReachable(host: host, port: discovered, timeout: 0.8)
+            return Resolution(port: discovered, source: "bonjour", hasWiFi: wifi, reachable: reachable)
         }
         return Resolution(port: preferred, source: "unreachable", hasWiFi: wifi, reachable: false)
     }

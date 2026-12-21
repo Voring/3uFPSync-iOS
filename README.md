@@ -14,7 +14,7 @@
 - **一键安装 LocalDevVPN**：App 里已经带了一个处理好的 LocalDevVPN 安装包；手机上已经有 LocalDevVPN 时会自动跳过，不会重复装。
 - **安装 3uTools 下载的加密 IPA**：在「安装」页选择从 3uTools 下载的加密 IPA，App 会自动处理并安装（前提是包的 SINF 能用 3u/c1f2 凭证解开且格式兼容；上游只实测过 LocalDevVPN 样本，其它 App 未逐个验证）。支持一次选多个、记住已导入的 IPA、勾选多个一起批量安装。
 - **从其它 App 打开 IPA**：使用系统「打开方式 / 分享到 3uFPSync-iOS」文档类型（IPA 的 UTI 是 `com.apple.itunes.ipa`，`LSSupportsOpeningDocumentsInPlace=false`）；在文件 App、QQ 等里面点 3uFPSync-iOS 会直接打开主 App 并自动导入、选中 IPA，不需要分享扩展或 App Group。
-- **隧道状态检测**：安装页顶部显示当前隧道是否可用，内置回环和 LocalDevVPN 等外部回环都算，不限定只能用内置回环。检测不是简单看 TCP 能不能连上，而是向对端 lockdown 端口（默认 62078）发一次 `QueryType` 握手，只有本机 `lockdownd` 真的回应才算可用；代理类 VPN 把 SYN 吞掉时不会被误判成已连接，反过来外部回环开着时也不会因为 49152 端口没监听而误报未连接。
+- **隧道状态检测**：安装页顶部显示当前隧道是否可用，内置回环和 LocalDevVPN 等外部回环都算，不限定只能用内置回环。检测分两步：先看一个没人监听的对照端口（65432）会不会回 RST——这证明包真的反射到了本机；再连远程配对端口（优先用 Bonjour 广播的实际端口，iOS 每次重启可能换）。代理类 VPN 把 SYN 吞掉后对照端口不会回 RST，所以不会被误判成已连接；回环通但服务没起来时则显示「隧道已连接 · 服务未就绪」。
 - **多语言**：默认跟随系统语言，也可以在「设置 → 语言」手动选择 简体中文 / 繁體中文 / English / 日本語 / 한국어 / Español。
 
 ## 哪些 IPA 能装，哪些不能
