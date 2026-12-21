@@ -62,6 +62,23 @@ English | [简体中文](README.md)
 - The first time the built-in loopback is turned on, you must allow the VPN configuration in the system prompt; when re-signing the IPA, you must include the entitlements described below.
 - If the built-in loopback VPN is running on the phone during installation, turn it off before installing the new app version.
 
+## iOS 16.4 branch
+
+The `ios16.4` branch lowers the minimum system requirement from iOS 17 to **iOS 16.4** with the same feature set, replacing only the iOS 17 system APIs:
+
+- `deploymentTarget` and `IPHONEOS_DEPLOYMENT_TARGET` in `project.yml` are now `16.4` (all three targets).
+- `.sensoryFeedback(_:trigger:)` (iOS 17) is re-implemented with UIKit feedback generators as `hapticFeedback(_:trigger:)` in `FPSync/Compatibility.swift`.
+- `ContentUnavailableView` (iOS 17) is replaced by the equivalent `EmptyStateView`.
+- `.smooth(duration:)` animations (iOS 17) become `.easeInOut(duration:)`.
+- The two-parameter `.onChange(of:)` closure (iOS 17) becomes the single-parameter form; `.topBarTrailing` (iOS 17) becomes `.navigationBarTrailing`.
+- The "Requirements" row now reads iOS 16.4.
+
+The only behavioural difference:
+
+- **Wireless self-pairing still requires iOS 27**, because that is an OS mechanism rather than an API choice. On iOS 16.4, generate a remote pairing file on a computer and import it under Settings → Pairing → Import pairing file.
+- The Dynamic Island / Lock Screen PIN uses a Live Activity, supported since iOS 16.1, so it works on 16.4.
+- The built-in loopback, 3u authorization, encrypted-IPA installation and signing requirements are identical to `main`; CI still produces an unsigned IPA.
+
 ## Signing Notes
 
 CI builds an **unsigned** IPA. When re-signing, you must inject:

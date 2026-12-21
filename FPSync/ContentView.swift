@@ -33,16 +33,16 @@ struct ContentView: View {
                 model.importIPAs(from: [url])
             }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase) { phase in
             if phase == .active {
                 languageRefresh += 1
                 model.reloadImportedIPAs()
             }
         }
-        .sensoryFeedback(.selection, trigger: model.loopback.isOn)
-        .sensoryFeedback(.success, trigger: model.successFeedbackCount)
-        .sensoryFeedback(.success, trigger: model.pairingFeedbackCount)
-        .sensoryFeedback(.error, trigger: model.failureFeedbackCount)
+        .hapticFeedback(.selection, trigger: model.loopback.isOn)
+        .hapticFeedback(.success, trigger: model.successFeedbackCount)
+        .hapticFeedback(.success, trigger: model.pairingFeedbackCount)
+        .hapticFeedback(.error, trigger: model.failureFeedbackCount)
     }
 }
 
@@ -99,8 +99,8 @@ struct InstallView: View {
             } message: {
                 Text(model.selectionError ?? "")
             }
-            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.isInstalling)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.report?.installed)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: model.isInstalling)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: model.report?.installed)
         }
     }
 
@@ -519,7 +519,7 @@ struct InstallView: View {
                         ProgressView(value: min(max(model.progress, 0), 1))
                             .progressViewStyle(.linear)
                             .tint(Theme.accent)
-                            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: model.progress)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.progress)
                             .accessibilityLabel(L("安装进度"))
                             .accessibilityValue("\(model.progressPercent)%")
                         HStack(alignment: .firstTextBaseline) {

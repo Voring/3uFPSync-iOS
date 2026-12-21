@@ -62,6 +62,23 @@
 - 内置回环第一次打开时要在系统弹窗里允许 VPN 配置；重新签名 IPA 时必须带上后面说的 entitlements。
 - 安装时如果手机上正在运行内置回环 VPN，请先关掉再装新版本 App。
 
+## iOS 16.4 分支
+
+`ios16.4` 分支把最低系统要求从 iOS 17 降到 **iOS 16.4**，功能与 `main` 一致，只是把 iOS 17 才有的系统 API 换成了 16.4 可用的写法：
+
+- `project.yml` 的 `deploymentTarget` 与 `IPHONEOS_DEPLOYMENT_TARGET` 改为 `16.4`（三个 target 一起降）。
+- `.sensoryFeedback(_:trigger:)`（iOS 17）改为 UIKit 反馈生成器，封装在 `FPSync/Compatibility.swift` 的 `hapticFeedback(_:trigger:)`。
+- `ContentUnavailableView`（iOS 17）改为等价的 `EmptyStateView`。
+- `.smooth(duration:)` 动画（iOS 17）改为 `.easeInOut(duration:)`。
+- `.onChange(of:)` 的两参数闭包（iOS 17）改为单参数形式；`.topBarTrailing`（iOS 17）改为 `.navigationBarTrailing`。
+- 「设置 → 关于」里的系统要求文案改为 iOS 16.4。
+
+用法上的差别只有一处：
+
+- **无线自助配对仍然只支持 iOS 27**，这是系统机制决定的，不是 API 取舍。iOS 16.4 上请在电脑上生成远程配对文件，再用「设置 → 配对 → 导入配对文件」。
+- 灵动岛 / 锁屏 PIN 走 Live Activity，iOS 16.1 起就支持，16.4 上正常显示。
+- 内置回环、3u 授权、加密 IPA 安装与签名要求跟 `main` 完全一致；CI 仍产出未签名 IPA。
+
 ## 签名注意
 
 CI 构建的是**未签名** IPA，重新签名时必须注入：
