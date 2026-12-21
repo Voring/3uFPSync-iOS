@@ -9,26 +9,71 @@ import Foundation
 /// probe the configured port, then resolve this iPhone's
 /// `_remotepairing._tcp` Bonjour advertisement and use the advertised port.
 enum RemotePairingPortResolver {
+    /// One `host:port` the install flow may dial, in the order it should try.
+    struct Endpoint: Sendable, Equatable {
+        let host: String
+        let port: UInt16
+        /// `configured` / `bonjour` / `local` / `fallback`.
+        let source: String
+    }
+
     struct Resolution {
         let port: UInt16
         let source: String
         let hasWiFi: Bool
         let reachable: Bool
+        /// Everything worth trying, best first. `port`/`source` describe
+        /// `candidates[0]`.
+        let candidates: [Endpoint]
     }
+
+    /// The App cannot reach `lockdownd` on 127.0.0.1 (the sandbox denies that
+    /// port), but the RemotePairing listener answers there, so talking to it
+    /// straight on loopback skips the whole loopback-VPN path.
+    static let localHost = "127.0.0.1"
 
     static func resolve(preferred: UInt16, host: String, timeout: TimeInterval = 3) -> Resolution {
         let wifi = hasWiFiInterface()
+        var candidates: [Endpoint] = []
+
+        // 1. The configured port through the peer address (loopback VPN).
         if tcpReachable(host: host, port: preferred, timeout: 0.8) {
-            return Resolution(port: preferred, source: "configured", hasWiFi: wifi, reachable: true)
+            candidates.append(Endpoint(host: host, port: preferred, source: "configured"))
         }
-        if let discovered = discoverOwnPort(timeout: timeout) {
-            // The advertisement is authoritative: iOS picks a random port for the
-            // RemotePairing listener. The TCP check is only a hint, because the
-            // loopback path may be what is broken, not the port.
-            let reachable = tcpReachable(host: host, port: discovered, timeout: 0.8)
-            return Resolution(port: discovered, source: "bonjour", hasWiFi: wifi, reachable: reachable)
+
+        // 2. The advertised port. The advertisement is authoritative: iOS picks
+        //    a random port for the RemotePairing listener after every boot.
+        let discovered = discoverOwnPort(timeout: timeout)
+        if let discovered, discovered != preferred,
+           !candidates.contains(where: { $0.port == discovered }),
+           tcpReachable(host: host, port: discovered, timeout: 0.8) {
+            candidates.append(Endpoint(host: host, port: discovered, source: "bonjour"))
         }
-        return Resolution(port: preferred, source: "unreachable", hasWiFi: wifi, reachable: false)
+
+        // 3. Straight to this device. Works even when the loopback VPN does not
+        //    route 10.7.0.1 into its tunnel at all.
+        for port in [discovered, preferred].compactMap({ $0 })
+        where !candidates.contains(where: { $0.host == localHost && $0.port == port }) {
+            if tcpReachable(host: localHost, port: port, timeout: 0.5) {
+                candidates.append(Endpoint(host: localHost, port: port, source: "local"))
+                break
+            }
+        }
+
+        // 4. Always leave one last-ditch attempt through the peer address, even
+        //    when no probe succeeded: the probe can be wrong, the dial cannot.
+        let fallbackPort = discovered ?? preferred
+        if !candidates.contains(where: { $0.host == host && $0.port == fallbackPort }) {
+            candidates.append(Endpoint(host: host, port: fallbackPort,
+                                       source: discovered == nil ? "unreachable" : "bonjour"))
+        }
+
+        let first = candidates[0]
+        return Resolution(port: first.port,
+                          source: first.source,
+                          hasWiFi: wifi,
+                          reachable: first.source != "unreachable",
+                          candidates: candidates)
     }
 
     static func hasWiFiInterface() -> Bool {

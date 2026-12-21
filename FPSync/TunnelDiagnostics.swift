@@ -115,6 +115,8 @@ enum TunnelDiagnostics {
         let verdict: (String, TunnelDiagnostic.Level)
         if serviceAnswers {
             verdict = ("回环可用，服务也在监听，安装应该能走下去。", .ok)
+        } else if localRSD == .connected {
+            verdict = ("回环可以不管：远程配对端口在本机 127.0.0.1:\(discovered ?? remotePairingPort) 上直接可达，安装会自动走本机直连，不再依赖回环做反射。", .ok)
         } else if !peerIsLoopback, !inTunnel {
             verdict = ("发往 \(peer) 的包从 \(outboundName ?? "未知接口") 出去了，没进隧道：回环 App 的 \(peer)/32 路由没生效，所以连接必然超时。先确认回环 App 里显示已连接，再试「内置回环」。", .bad)
         } else if control == .refused {

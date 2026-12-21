@@ -25,6 +25,9 @@ final class LoopbackTunnel: ObservableObject {
     var tunnelReachable: Bool {
         probeOutcome.state == .reachable || probeOutcome.state == .loopbackOnly
     }
+    /// True when the RemotePairing listener answers on loopback itself, so no
+    /// loopback VPN is needed at all.
+    var isDirect: Bool { probeOutcome.detail.hasPrefix("local RSD") }
     @Published private(set) var isProbing = false
 
     private var manager: NETunnelProviderManager?
@@ -43,6 +46,7 @@ final class LoopbackTunnel: ObservableObject {
     var isTunnelConnected: Bool { tunnelReachable }
 
     var tunnelStatusTitle: String {
+        if isDirect { return L("本机直连可用") }
         switch probeOutcome.state {
         case .reachable: return L("隧道已连接")
         case .loopbackOnly: return L("隧道已连接 · 服务未就绪")
@@ -73,6 +77,9 @@ final class LoopbackTunnel: ObservableObject {
     /// Shown under the status chips when TCP connects but lockdown never
     /// answers, which is what a proxy VPN looks like from here.
     var tunnelHint: String? {
+        if isDirect {
+            return L("回环没有把 10.7.0.1 反射过来，但本机的远程配对端口可以直接连：安装会自动走 127.0.0.1，不再依赖回环。")
+        }
         switch probeOutcome.state {
         case .intercepted:
             return L("检测到 10.7.0.1 被代理 App 接管：TCP 能连上，但 lockdown 没有回应。安装前请先关闭代理，或让代理把 10.7.0.0/8 设为直连。")
@@ -158,7 +165,16 @@ final class LoopbackTunnel: ObservableObject {
         let generation = probeGeneration
         isProbing = true
         Task.detached(priority: .utility) { [weak self] in
-            let outcome = Self.evaluate(host: host, rsdPort: port)
+            var outcome = Self.evaluate(host: host, rsdPort: port)
+            // Nothing cached yet: ask Bonjour for the port iOS handed to the
+            // RemotePairing listener this boot, then probe it.
+            if outcome.state == .unreachable, defaults.integer(forKey: "effectiveRemotePairingPort") == 0 {
+                let resolution = RemotePairingPortResolver.resolve(preferred: configured, host: host, timeout: 2)
+                if resolution.port != port {
+                    UserDefaults.standard.set(Int(resolution.port), forKey: "effectiveRemotePairingPort")
+                    outcome = Self.evaluate(host: host, rsdPort: resolution.port)
+                }
+            }
             await MainActor.run { [weak self] in
                 guard let self, self.probeGeneration == generation else { return }
                 self.isProbing = false
@@ -172,6 +188,14 @@ final class LoopbackTunnel: ObservableObject {
     /// reflection and therefore separates "packet never came back" from
     /// "reflection fine, service missing".
     nonisolated private static func evaluate(host: String, rsdPort: UInt16) -> LockdownProbe.Outcome {
+        // The RemotePairing listener answers on loopback even when the sandbox
+        // denies lockdown (127.0.0.1:62078 → EPERM). That path needs no VPN, so
+        // it wins over everything else.
+        if host != RemotePairingPortResolver.localHost,
+           TCPProbe.connect(host: RemotePairingPortResolver.localHost, port: rsdPort, timeout: 0.5) == .connected {
+            return LockdownProbe.Outcome(state: .reachable,
+                                         detail: "local RSD \(RemotePairingPortResolver.localHost):\(rsdPort) connected")
+        }
         let control = TCPProbe.connect(host: host, port: TunnelDiagnostics.controlPort, timeout: 0.5)
         if control == .connected {
             return LockdownProbe.Outcome(state: .intercepted,
