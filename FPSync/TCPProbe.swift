@@ -42,7 +42,7 @@ enum TCPProbe {
 
         let result = withUnsafePointer(to: &addr) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sock in
-                connect(fd, sock, socklen_t(MemoryLayout<sockaddr_in>.size))
+                Darwin.connect(fd, sock, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
         if result == 0 { return .connected }
