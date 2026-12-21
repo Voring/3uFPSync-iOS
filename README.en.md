@@ -72,6 +72,7 @@ The `ios16.4` branch lowers the minimum system requirement from iOS 17 to **iOS 
 - `.smooth(duration:)` animations (iOS 17) become `.easeInOut(duration:)`.
 - The two-parameter `.onChange(of:)` closure (iOS 17) becomes the single-parameter form; `.topBarTrailing` (iOS 17) becomes `.navigationBarTrailing`.
 - The "Requirements" row now reads iOS 16.4.
+- New Settings → Diagnostics → Tunnel diagnostics: probes the loopback control port, lockdown, the remote pairing port, 127.0.0.1 and the Bonjour advertisement, prints a verdict, and copies the whole thing in one tap.
 
 The only behavioural difference:
 

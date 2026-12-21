@@ -21,6 +21,7 @@ struct SettingsView: View {
                 pairingSection
                 authorizationSection
                 loopbackSection
+                diagnosticsSection
                 connectionSection
                 logSection
             }
@@ -309,6 +310,20 @@ struct SettingsView: View {
     }
 
     // MARK: - Peer and ports
+
+    private var diagnosticsSection: some View {
+        Section {
+            NavigationLink {
+                TunnelDiagnosticsView()
+            } label: {
+                Label(L("隧道诊断"), systemImage: "stethoscope")
+            }
+        } header: {
+            Text(L("诊断"))
+        } footer: {
+            Text(L("检查回环、lockdown 与远程配对端口是否真的可达，结果可一键复制。"))
+        }
+    }
 
     private var connectionSection: some View {
         Section {

@@ -72,6 +72,7 @@
 - `.smooth(duration:)` 动画（iOS 17）改为 `.easeInOut(duration:)`。
 - `.onChange(of:)` 的两参数闭包（iOS 17）改为单参数形式；`.topBarTrailing`（iOS 17）改为 `.navigationBarTrailing`。
 - 「设置 → 关于」里的系统要求文案改为 iOS 16.4。
+- 新增「设置 → 诊断 → 隧道诊断」：分别测回环对照端口、lockdown、远程配对端口、本机 127.0.0.1 与 Bonjour 广播，直接给出结论，结果可一键复制。
 
 用法上的差别只有一处：
 

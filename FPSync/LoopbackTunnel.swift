@@ -20,9 +20,11 @@ final class LoopbackTunnel: ObservableObject {
     /// working LocalDevVPN loopback look down. See `LockdownProbe`.
     @Published private(set) var probeOutcome = LockdownProbe.Outcome(state: .unreachable,
                                                                    detail: "not probed yet")
-    /// True when lockdownd answered on the peer address, no matter whether the
+    /// True when the peer address is really this device, no matter whether the
     /// tunnel is the built-in extension or an external loopback app.
-    var tunnelReachable: Bool { probeOutcome.state == .reachable }
+    var tunnelReachable: Bool {
+        probeOutcome.state == .reachable || probeOutcome.state == .loopbackOnly
+    }
     @Published private(set) var isProbing = false
 
     private var manager: NETunnelProviderManager?
@@ -43,6 +45,7 @@ final class LoopbackTunnel: ObservableObject {
     var tunnelStatusTitle: String {
         switch probeOutcome.state {
         case .reachable: return L("隧道已连接")
+        case .loopbackOnly: return L("隧道已连接 · 服务未就绪")
         case .intercepted: return L("隧道被代理接管")
         case .unreachable:
             return isProbing || isBusy ? L("隧道检测中…") : L("隧道未连接")
@@ -52,6 +55,7 @@ final class LoopbackTunnel: ObservableObject {
     var tunnelStatusSymbol: String {
         switch probeOutcome.state {
         case .reachable: return "checkmark.circle.fill"
+        case .loopbackOnly: return "exclamationmark.circle.fill"
         case .intercepted: return "exclamationmark.triangle.fill"
         case .unreachable: return isProbing || isBusy ? "arrow.triangle.2.circlepath" : "circle"
         }
@@ -60,6 +64,7 @@ final class LoopbackTunnel: ObservableObject {
     var tunnelStatusTint: Color {
         switch probeOutcome.state {
         case .reachable: return Theme.accent
+        case .loopbackOnly: return Theme.warning
         case .intercepted: return Theme.warning
         case .unreachable: return Color.secondary
         }
@@ -68,8 +73,14 @@ final class LoopbackTunnel: ObservableObject {
     /// Shown under the status chips when TCP connects but lockdown never
     /// answers, which is what a proxy VPN looks like from here.
     var tunnelHint: String? {
-        guard probeOutcome.state == .intercepted else { return nil }
-        return L("检测到 10.7.0.1 被代理 App 接管：TCP 能连上，但 lockdown 没有回应。安装前请先关闭代理，或让代理把 10.7.0.0/8 设为直连。")
+        switch probeOutcome.state {
+        case .intercepted:
+            return L("检测到 10.7.0.1 被代理 App 接管：TCP 能连上，但 lockdown 没有回应。安装前请先关闭代理，或让代理把 10.7.0.0/8 设为直连。")
+        case .loopbackOnly:
+            return L("回环本身是通的，但 62078 和 49152 都没有监听：通常是没开开发者模式，或该系统版本的远程配对服务没有对本机开放。到「设置 → 隧道诊断」看细节。")
+        case .reachable, .unreachable:
+            return nil
+        }
     }
 
     var statusTitle: String {
@@ -146,13 +157,25 @@ final class LoopbackTunnel: ObservableObject {
         let generation = probeGeneration
         isProbing = true
         Task.detached(priority: .utility) { [weak self] in
-            let outcome = LockdownProbe.probe(host: host, port: port, timeout: 0.8)
+            let outcome = Self.evaluate(host: host, port: port)
             await MainActor.run { [weak self] in
                 guard let self, self.probeGeneration == generation else { return }
                 self.isProbing = false
                 self.probeOutcome = outcome
             }
         }
+    }
+
+    /// Runs the lockdown handshake, and when it fails, checks the control port
+    /// to tell "the packet never left the device" apart from "reflection works
+    /// but no service is listening here".
+    nonisolated private static func evaluate(host: String, port: UInt16) -> LockdownProbe.Outcome {
+        let outcome = LockdownProbe.probe(host: host, port: port, timeout: 0.8)
+        guard outcome.state == .unreachable else { return outcome }
+        let control = TCPProbe.connect(host: host, port: TunnelDiagnostics.controlPort, timeout: 0.5)
+        guard control == .refused else { return outcome }
+        return LockdownProbe.Outcome(state: .loopbackOnly,
+                                     detail: outcome.detail + " | control port RST")
     }
 
     private var extensionBundleURL: URL? {

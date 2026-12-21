@@ -22,7 +22,10 @@ enum LockdownProbe {
         case reachable
         /// TCP connected, but nothing spoke lockdown: a proxy swallowed it.
         case intercepted
-        /// TCP never connected.
+        /// The loopback reflection works (a closed port answered RST) but
+        /// neither lockdown nor RemotePairing is listening here.
+        case loopbackOnly
+        /// TCP never connected and nothing proved the packet left the device.
         case unreachable
     }
 
