@@ -83,8 +83,9 @@ enum LocalInterfaces {
         while let current = pointer {
             defer { pointer = current.pointee.ifa_next }
             guard let raw = current.pointee.ifa_addr, raw.pointee.sa_family == sa_family_t(AF_INET) else { continue }
-            var addr = in_addr()
-            memcpy(&addr, raw, MemoryLayout<in_addr>.size)
+            // sockaddr starts with sa_len/sa_family/sin_port: the address is at
+            // offset 4, so the buffer has to be read as sockaddr_in.
+            var addr = raw.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
             var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
             guard inet_ntop(AF_INET, &addr, &buffer, socklen_t(buffer.count)) != nil else { continue }
             result.append((String(cString: current.pointee.ifa_name), String(cString: buffer)))
@@ -97,5 +98,49 @@ enum LocalInterfaces {
         let interesting = addresses.filter { $0.name.hasPrefix("utun") || $0.name.hasPrefix("en") || $0.name == "lo0" }
         guard !interesting.isEmpty else { return "none" }
         return interesting.map { "\($0.name)=\($0.address)" }.joined(separator: " ")
+    }
+}
+
+/// Which local address a packet to `host` would leave from — i.e. which
+/// interface the system's routing table picked.
+///
+/// A UDP `connect()` sends nothing but fills in the route, so this answers
+/// "did 10.7.0.1 actually go into the tunnel, or out over Wi-Fi?" without
+/// touching the network.
+enum OutboundRoute {
+    static func sourceAddress(to host: String, port: UInt16 = 9) -> String? {
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        guard inet_pton(AF_INET, host, &addr.sin_addr) == 1 else { return nil }
+
+        let result = withUnsafePointer(to: &addr) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sock in
+                Darwin.connect(fd, sock, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard result == 0 else { return nil }
+
+        var local = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let read = withUnsafeMutablePointer(to: &local) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sock in
+                getsockname(fd, sock, &length)
+            }
+        }
+        guard read == 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+        guard inet_ntop(AF_INET, &local.sin_addr, &buffer, socklen_t(buffer.count)) != nil else { return nil }
+        return String(cString: buffer)
+    }
+
+    static func interfaceName(for address: String?) -> String? {
+        guard let address else { return nil }
+        return LocalInterfaces.ipv4().first { $0.address == address }?.name
     }
 }
