@@ -156,6 +156,13 @@ struct InstallView: View {
                     }
                 }
 
+                if let hint = model.loopback.tunnelHint {
+                    Text(hint)
+                        .font(.rowCaption)
+                        .foregroundStyle(Theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 Divider()
 
                 loopbackControl

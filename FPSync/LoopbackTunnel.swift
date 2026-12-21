@@ -13,10 +13,16 @@ import SwiftUI
 final class LoopbackTunnel: ObservableObject {
     @Published private(set) var status: NEVPNStatus = .invalid
     @Published private(set) var lastError: String?
-    /// True when 10.7.0.1:remotePairingPort actually accepts a TCP connection,
-    /// no matter whether the tunnel is the built-in extension or an external
-    /// loopback app (LocalDevVPN, StikDebug, ...).
-    @Published private(set) var tunnelReachable = false
+    /// Result of the last lockdown handshake against the peer address.
+    ///
+    /// A bare TCP connect is not enough: proxy VPNs accept the SYN inside their
+    /// tun and never reach 10.7.0.1, while a closed RemotePairing port made a
+    /// working LocalDevVPN loopback look down. See `LockdownProbe`.
+    @Published private(set) var probeOutcome = LockdownProbe.Outcome(state: .unreachable,
+                                                                   detail: "not probed yet")
+    /// True when lockdownd answered on the peer address, no matter whether the
+    /// tunnel is the built-in extension or an external loopback app.
+    var tunnelReachable: Bool { probeOutcome.state == .reachable }
     @Published private(set) var isProbing = false
 
     private var manager: NETunnelProviderManager?
@@ -35,18 +41,35 @@ final class LoopbackTunnel: ObservableObject {
     var isTunnelConnected: Bool { tunnelReachable }
 
     var tunnelStatusTitle: String {
-        if isTunnelConnected { return L("隧道已连接") }
-        if isProbing || isBusy { return L("隧道检测中…") }
-        return L("隧道未连接")
+        switch probeOutcome.state {
+        case .reachable: return L("隧道已连接")
+        case .intercepted: return L("隧道被代理接管")
+        case .unreachable:
+            return isProbing || isBusy ? L("隧道检测中…") : L("隧道未连接")
+        }
     }
 
     var tunnelStatusSymbol: String {
-        if isTunnelConnected { return "checkmark.circle.fill" }
-        return isProbing || isBusy ? "arrow.triangle.2.circlepath" : "circle"
+        switch probeOutcome.state {
+        case .reachable: return "checkmark.circle.fill"
+        case .intercepted: return "exclamationmark.triangle.fill"
+        case .unreachable: return isProbing || isBusy ? "arrow.triangle.2.circlepath" : "circle"
+        }
     }
 
     var tunnelStatusTint: Color {
-        isTunnelConnected ? Theme.accent : Color.secondary
+        switch probeOutcome.state {
+        case .reachable: return Theme.accent
+        case .intercepted: return Theme.warning
+        case .unreachable: return Color.secondary
+        }
+    }
+
+    /// Shown under the status chips when TCP connects but lockdown never
+    /// answers, which is what a proxy VPN looks like from here.
+    var tunnelHint: String? {
+        guard probeOutcome.state == .intercepted else { return nil }
+        return L("检测到 10.7.0.1 被代理 App 接管：TCP 能连上，但 lockdown 没有回应。安装前请先关闭代理，或让代理把 10.7.0.0/8 设为直连。")
     }
 
     var statusTitle: String {
@@ -105,54 +128,31 @@ final class LoopbackTunnel: ObservableObject {
         monitorTimer = timer
     }
 
-    /// Probes the peer address (default 10.7.0.1:49152) to detect any tunnel,
-    /// including external loopback apps that this app does not own.
+    /// Probes the peer's lockdown port (default 10.7.0.1:62078) with a real
+    /// `QueryType` handshake.
+    ///
+    /// The lockdown port is used on purpose: it is always listening and is what
+    /// the install flow itself talks to, unlike the RemotePairing listener on
+    /// 49152 which only exists while remote pairing is active. A proxy VPN that
+    /// grabs every packet makes TCP connect succeed without ever reaching this
+    /// device, so the reply — not the connect — decides the state.
     func probeTunnel() {
         let defaults = UserDefaults.standard
         let rawIP = (defaults.string(forKey: "peerIP") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let host = rawIP.isEmpty ? TunnelConstants.defaultPeerIP.replacingOccurrences(of: "/32", with: "") : rawIP
-        let rawPort = (defaults.string(forKey: "remotePairingPort") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let configuredPort = UInt16(rawPort) ?? 49152
-        let discovered = UInt16(defaults.integer(forKey: "effectiveRemotePairingPort"))
-        let port = discovered > 0 ? discovered : configuredPort
+        let rawPort = (defaults.string(forKey: "lockdownPort") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let port = UInt16(rawPort) ?? 62078
         probeGeneration += 1
         let generation = probeGeneration
         isProbing = true
         Task.detached(priority: .utility) { [weak self] in
-            let reachable = Self.tcpReachable(host: host, port: port, timeout: 0.7)
+            let outcome = LockdownProbe.probe(host: host, port: port, timeout: 0.8)
             await MainActor.run { [weak self] in
                 guard let self, self.probeGeneration == generation else { return }
                 self.isProbing = false
-                self.tunnelReachable = reachable
+                self.probeOutcome = outcome
             }
         }
-    }
-
-    nonisolated private static func tcpReachable(host: String, port: UInt16, timeout: TimeInterval) -> Bool {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return false }
-        defer { close(fd) }
-        var addr = sockaddr_in()
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = port.bigEndian
-        guard inet_pton(AF_INET, host, &addr.sin_addr) == 1 else { return false }
-        let flags = fcntl(fd, F_GETFL, 0)
-        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
-        let result = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        if result == 0 { return true }
-        guard errno == EINPROGRESS else { return false }
-        var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-        let timeoutMilliseconds = Int32(max(1, timeout * 1000))
-        let selected = poll(&descriptor, 1, timeoutMilliseconds)
-        guard selected > 0 else { return false }
-        var soError: Int32 = 0
-        var length = socklen_t(MemoryLayout<Int32>.size)
-        _ = getsockopt(fd, SOL_SOCKET, SO_ERROR, &soError, &length)
-        return soError == 0
     }
 
     private var extensionBundleURL: URL? {
